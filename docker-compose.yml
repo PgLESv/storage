@@ -1,0 +1,38 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    user: "${PUID:-1000}:${PGID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 40s
+    # Intel or AMD GPU for video conversion. No /dev/dri on the server? Delete both lines and the CPU does the work
+    devices: ["/dev/dri:/dev/dri"]
+    group_add: ["${RENDER_GID:-992}"]
+    ports: ["${LISTEN:-127.0.0.1:3000}:3000"]
+    environment:
+      ORIGIN: ${ORIGIN:?set ORIGIN in .env}
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-}
+      OLLAMA_URL: http://ollama:11434
+      TRANSLATE_MODEL: ${TRANSLATE_MODEL:-translategemma:4b}
+      MIN_FREE_GB: ${MIN_FREE_GB:-5}
+    volumes:
+      # create_host_path false: if the disk is not mounted, the site refuses to start instead of writing to the wrong place
+      - type: bind
+        source: ${LIBRARY_PATH:?set LIBRARY_PATH in .env}
+        target: /library
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DATA_PATH:-./data}
+        target: /data
+        bind: { create_host_path: false }
+
+  # Translation. Starts only with: docker compose --profile translate up -d
+  ollama:
+    image: ollama/ollama:0.40.25
+    profiles: [translate]
+    restart: unless-stopped
+    devices: ["/dev/dri:/dev/dri"]   # GPU through Vulkan. Delete this line to use only the CPU
+    volumes: ["./ollama:/root/.ollama"]
+

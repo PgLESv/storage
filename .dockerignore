@@ -1,0 +1,12 @@
+node_modules
+.svelte-kit
+build
+data
+dev
+docs
+test
+.git
+.github
+.env
+ollama
+library
