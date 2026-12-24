@@ -4,9 +4,13 @@
 	import Edit from '#lib/Edit.svelte';
 	import Facts from '#lib/Facts.svelte';
 	import { notice } from '#lib/notice.svelte.ts';
+	import { Zoom } from '#lib/zoom.svelte.ts';
+	import ZoomBar from '#lib/ZoomBar.svelte';
 	let { data } = $props();
 	const n = $derived(data.node), parent = $derived(data.trail.at(-2)), back = $derived(parent ? `/pasta/${parent.id}` : '/'), src = $derived(`/raw/${n.id}?${data.video === 'pronto' ? 'tela&' : ''}v=${n.mtime}`);
+	const zoom = new Zoom();
 	let editing = $state(false), broken = $state(0);
+	$effect(() => { void n.id; zoom.reset(); });
 	$effect(() => { if (data.video !== 'fila') return; const t = setInterval(() => void refreshAll(), 5000); return () => clearInterval(t); });
 	const go = (id: number | null) => { if (id) void goto(`/ver/${id}`, { replace: true }); };
 	async function trash() { try { await call('/api/nodes/trash', 'POST', { ids: [n.id] }); notice.show('1 item foi para a lixeira.', () => call('/api/nodes/restore', 'POST', { ids: [n.id] })); await goto(data.next ? `/ver/${data.next}` : back, { replace: true }); } catch (e) { notice.show((e as Error).message); } }
@@ -18,13 +22,14 @@
 	<div class="barra" style="flex-wrap:wrap;row-gap:0">
 		<a href={back}>Voltar</a><p>{data.meta.title || n.name}</p>
 		{#if data.prev || data.next}<button class="simples" disabled={!data.prev} onclick={() => go(data.prev)}>Anterior</button><button class="simples" disabled={!data.next} onclick={() => go(data.next)}>Próximo</button>{/if}
+		{#if n.media === 'image' && broken !== n.id}<ZoomBar {zoom} />{/if}
 		{#if n.media === 'image'}<a href="/ler/{n.id}">Ler e traduzir</a>{/if}
 		<a href="/raw/{n.id}?baixar" download>Baixar</a>
 		{#if n.mine}<button class="simples" onclick={() => (editing = true)}>Editar dados</button><button class="simples" onclick={trash}>Mover para a lixeira</button>{/if}
 	</div>
-	<div class="meio">
+	<div class={['meio', { zoomavel: n.media === 'image', perto: zoom.s > 1 }]} {@attach n.media === 'image' && zoom.attach()}>
 		{#key n.id}
-			{#if n.media === 'image' && broken !== n.id}<img src="/tela/{n.id}?v={n.mtime}" alt={data.meta.title || n.name} {@attach watch(() => (broken = n.id))}>
+			{#if n.media === 'image' && broken !== n.id}<img src={(zoom.s > 1.2 && data.full) || `/tela/${n.id}?v=${n.mtime}`} style={zoom.style} draggable="false" alt={data.meta.title || n.name} {@attach watch(() => (broken = n.id))}>
 			{:else if data.video === 'fila'}<div class="folha" role="status"><p><b>{n.name}</b></p><p>Preparando uma cópia que abre em qualquer navegador. Ela aparece aqui quando terminar.</p><a class="acao" href="/raw/{n.id}?baixar" download>Baixar o original</a></div>
 			{:else if n.media === 'video' && data.video !== 'falhou' && broken !== n.id}<!-- svelte-ignore a11y_media_has_caption --><video {src} controls preload="metadata" poster={n.cover || undefined} {@attach watch(() => (broken = n.id))}></video>
 			{:else if n.media === 'audio' && broken !== n.id}<audio {src} controls {@attach watch(() => (broken = n.id))}></audio>

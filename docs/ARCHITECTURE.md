@@ -78,7 +78,7 @@ Files and folders are the same object (`node`), so covers, metadata, tags and pr
 | `share` | Accounts invited to each private folder |
 | `metadata`, `node_tag` | Titles, author, artist, link, dates, series data, tags. `edited` lists the fields changed by hand |
 | `progress` | Where each person stopped in each work |
-| `upload`, `job` | Uploads in progress and the queue (`process`, `extract`, `convert`) |
+| `upload`, `job` | Uploads in progress and the queue (`process`, `extract`, `convert`, `pack`) |
 | `translation` | Translation cache, kept for 90 days |
 
 Every query that returns a `node` goes through a single filter:
@@ -98,6 +98,8 @@ private_to IS NULL OR private_to = :user
 
 **Importing an archive.** It is extracted to a temporary area and checked, junk is dropped (`__MACOSX`, `Thumbs.db`), a single wrapping folder is removed, and the result moves to its destination in one step. Title and author are suggested from the file name or `ComicInfo.xml`. Pages keep their names and sort naturally (`2` before `10`).
 
+**Order.** Everything sorts by `sort_key`. An order chosen by hand is written into that same column, with a prefix no name can have, so lists, covers, the reader and previous/next all follow it. Renaming keeps it; moving to another folder drops it.
+
 **Volumes.** In a series, each book, CBZ, PDF or image subfolder is a volume. Its number comes from the metadata or, failing that, from the file name, computed on the fly, so renaming is enough to fix it.
 
 **Inherited details.** Author, artist, publisher and tags are read from the series when a volume lacks them, without being copied. Searching for a series tag therefore finds the series, not every volume.
@@ -105,6 +107,14 @@ private_to IS NULL OR private_to = :user
 **Artists** are not registered anywhere: the page gathers works whose author, artist or handle matches the name, ignoring accents and case.
 
 **Metadata** comes first from the file itself (EPUB package, `ComicInfo.xml`, PDF properties). An online lookup runs only on request and never overwrites a hand-edited field. The original files are not modified.
+
+## Compacted photos
+
+Optional (`COMPACT_DAYS`). Every night, JPEGs not opened for that long are queued. `pack()` in [compact.ts](../src/lib/server/compact.ts) converts one with `cjxl`, rebuilds it with `djxl` and compares every byte. Only then does the new file replace the old: it is flushed to disk, recorded and renamed in one transaction, and the original is deleted last. A crash in between leaves both files, and the scan prefers the original.
+
+- The state lives in the file name (`.compact.jxl`), so the scan understands it even with an older copy of the database.
+- `original()` is the only way to read a photo. It restores a compacted one in place, and simultaneous requests share the work.
+- Browsing does not count as opening: thumbnails are separate files.
 
 ## Uploads
 

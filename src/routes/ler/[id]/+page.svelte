@@ -7,14 +7,20 @@
 	import { prefs, setPref } from '#lib/prefs.svelte.ts';
 	import { japanese } from '#lib/text.ts';
 	import type { Block } from '#lib/types.ts';
+	import { Zoom } from '#lib/zoom.svelte.ts';
+	import ZoomBar from '#lib/ZoomBar.svelte';
 	let { data } = $props();
 	const pages = $derived(data.pages), total = $derived(data.pages.length), rtl = $derived(data.meta.rtl), single = $derived(prefs.mode === 'uma' || total === 1);
-	let n = $state(untrack(() => data.start)), at = $state(untrack(() => data.start)), ratio = $state(untrack(() => data.pages[data.start - 1].ratio)), panel = $state(untrack(() => data.meta.language.startsWith('ja') || japanese(data.node.title))), zoom = $state(false), editing = $state(false);
+	let n = $state(untrack(() => data.start)), at = $state(untrack(() => data.start)), ratio = $state(untrack(() => data.pages[data.start - 1].ratio)), panel = $state(untrack(() => data.meta.language.startsWith('ja') || japanese(data.node.title))), editing = $state(false);
 	let found = $state<Record<string, Block[]>>({}), wait = $state(''), error = $state(''), active = $state('0-0'), cutting = $state(false), hint = $state(''), box = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 	let sheet = $state<HTMLElement>(), list = $state<HTMLElement>(), strip = $state<HTMLElement>();
 	const back = $derived(data.node.isFolder || data.node.media !== 'image' ? `/pasta/${data.node.id}` : data.node.href);
 	const key = $derived(`${n}-${prefs.lang}`), blocks = $derived(found[key] ?? []), shown = $derived(prefs.mode === 'duas' ? pages.slice(n - 1, n + 1) : [pages[n - 1]]), jump = $derived(prefs.mode === 'duas' && !single ? 2 : 1);
 	const target = (i: number) => ({ id: pages[i - 1].id, page: pages[i - 1].page, to: prefs.lang });
+
+	const zoom = new Zoom(), sheets = $derived(single || prefs.mode === 'duas');
+	$effect(() => { void prefs.mode; zoom.reset(); });
+	$effect(() => { void n; untrack(() => zoom.start(rtl)); });
 
 	let saving: ReturnType<typeof setTimeout>;
 	function go(to: number, scroll = true) {
@@ -38,7 +44,7 @@
 		const k = key, i = n; wait = k; error = '';
 		try { const r = await call<{ blocks: Block[] }>('/api/translate/image', 'POST', target(i)); found[k] = r.blocks; } catch (e) { if (k === key) error = (e as Error).message; } finally { if (wait === k) wait = ''; }
 	}
-	const pick = (id: string) => { active = id; queueMicrotask(() => { for (const el of [list, sheet]) el?.querySelector(`[data-t="${id}"]`)?.scrollIntoView({ block: 'nearest' }); }); };
+	const pick = (id: string) => { active = id; queueMicrotask(() => { const q = `[data-t="${id}"]`, area = sheet?.querySelector(q); list?.querySelector(q)?.scrollIntoView({ block: 'nearest' }); if (area) zoom.show(area); }); };
 	const pos = (e: PointerEvent) => { const r = sheet!.getBoundingClientRect(), c = (v: number) => Math.min(1, Math.max(0, v)); return [c((e.clientX - r.left) / r.width), c((e.clientY - r.top) / r.height)]; };
 	function down(e: PointerEvent) { if (!cutting) return; e.preventDefault(); const [x, y] = pos(e); box = { x0: x, y0: y, x1: x, y1: y }; sheet!.setPointerCapture(e.pointerId); }
 	function drag(e: PointerEvent) { if (box && cutting) [box.x1, box.y1] = pos(e); }
@@ -68,20 +74,21 @@
 		<a href={back}>Voltar</a>
 		<p>{data.node.title}{data.meta.titleTr ? `, ${data.meta.titleTr}` : ''}</p>
 		{#if total > 1}<select aria-label="Modo de leitura" value={prefs.mode} onchange={(e) => setPref('mode', e.currentTarget.value as typeof prefs.mode)}><option value="uma">Uma página</option><option value="duas">Duas páginas</option><option value="rolagem">Rolagem</option></select>{/if}
-		{#if single}<button class="simples" aria-pressed={zoom} onclick={() => (zoom = !zoom)}>{zoom ? 'Ajustar à tela' : 'Ampliar'}</button><button class="simples" aria-pressed={panel} onclick={() => (panel = !panel)}>{panel ? 'Fechar tradução' : 'Traduzir'}</button>{/if}
+		{#if sheets}<ZoomBar {zoom} />{/if}
+		{#if single}<button class="simples" aria-pressed={panel} onclick={() => (panel = !panel)}>{panel ? 'Fechar tradução' : 'Traduzir'}</button>{/if}
 	</div>
-	<div class={['palco', { zoom: zoom && single }]}>
+	<div class={['palco', { zoomavel: sheets, perto: sheets && zoom.s > 1 }]} {@attach (single || prefs.mode === 'duas') && zoom.attach(() => cutting)}>
 		{#if single}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class={['pagina', { recorte: cutting }]} style="--r:{ratio}" bind:this={sheet} onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={() => (box = null)}>
-				{#key n}<img src={pages[n - 1].src} alt="Página {n}" draggable="false" {@attach watch(() => (error = 'Não consegui abrir esta página.'), (i) => (ratio = i.naturalWidth / i.naturalHeight || 1))}>{/key}
+			<div class={['pagina', { recorte: cutting }]} style="--r:{ratio};{zoom.style}" bind:this={sheet} onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={() => (box = null)}>
+				{#key n}<img src={(zoom.s > 1.2 && pages[n - 1].full) || pages[n - 1].src} alt="Página {n}" draggable="false" {@attach watch(() => (error = 'Não consegui abrir esta página.'), (i) => (ratio = i.naturalWidth / i.naturalHeight || 1))}>{/key}
 				{#if panel}{#each blocks as b, i}
 					{#each b.parts as p, j}{const id = $derived(`${i}-${j}`)}{#each p.areas as [x0, y0, x1, y1], k}<button class={['trecho', { ativo: id === active }]} data-t={id} tabindex={k ? -1 : 0} aria-hidden={k > 0} aria-pressed={id === active} aria-label="Bloco {i + 1}, frase {j + 1}" style="left:{x0 * 100}%;top:{y0 * 100}%;width:{(x1 - x0) * 100}%;height:{(y1 - y0) * 100}%" onclick={() => pick(id)}></button>{/each}{/each}
 					{const [x0, y0, x1, y1] = $derived(b.parts[0].areas[0])}<span class="marca-n" aria-hidden="true" style="left:{(y1 - y0 > x1 - x0 ? (x0 + x1) / 2 : x0) * 100}%;top:{y0 * 100}%">{i + 1}</span>{/each}{/if}
 				{#if box}<div class="moldura" style="left:{Math.min(box.x0, box.x1) * 100}%;top:{Math.min(box.y0, box.y1) * 100}%;width:{Math.abs(box.x1 - box.x0) * 100}%;height:{Math.abs(box.y1 - box.y0) * 100}%"></div>{/if}
 			</div>
 		{:else if prefs.mode === 'duas'}
-			<div class="dupla" style="flex-direction:{rtl ? 'row-reverse' : 'row'}">{#each shown as p, i (p.src)}<img src={p.src} alt="Página {n + i}">{/each}</div>
+			<div class="dupla" style="flex-direction:{rtl ? 'row-reverse' : 'row'};{zoom.style}">{#each shown as p, i (p.src)}<img src={(zoom.s > 1.2 && p.full) || p.src} alt="Página {n + i}" draggable="false">{/each}</div>
 		{:else}
 			<div class="corrida" bind:this={strip}>{#each pages as p, i (p.src)}<img src={p.src} alt="Página {i + 1}" loading="lazy" style="aspect-ratio:{p.ratio}">{/each}</div>
 		{/if}

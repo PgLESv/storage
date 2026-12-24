@@ -8,19 +8,20 @@
 	import Item from '#lib/Item.svelte';
 	import NewFolder from '#lib/NewFolder.svelte';
 	import { notice } from '#lib/notice.svelte.ts';
+	import Order from '#lib/Order.svelte';
 	import type { Card, Folder } from '#lib/types.ts';
 	import { uploads } from '#lib/uploads.svelte.ts';
 	import Visibility from '#lib/Visibility.svelte';
 	let { data } = $props();
 	const n = $derived(data.node), id = $derived(data.node.id), m = $derived(data.meta), obra = $derived(data.pages !== null), series = $derived(data.series), livro = $derived(data.node.media === 'book');
-	let sel = $state<Set<number> | null>(null), creating = $state(false), allPages = $state(false), editing = $state(0), batch = $state(false), folders = $state<Folder[]>([]);
+	let sel = $state<Set<number> | null>(null), creating = $state(false), allPages = $state(false), editing = $state(0), batch = $state(false), ordering = $state(false), folders = $state<Folder[]>([]);
 	// resets together with data.items: leftovers would show an item twice and crash the page
 	let more = $derived.by(() => { void data.items; return [] as Card[]; });
 	const items = $derived([...data.items, ...more]), one = $derived(sel?.size === 1 ? items.find((i) => sel!.has(i.id)) : undefined);
 	// the list changed: whatever is still on screen stays selected
 	$effect(() => { const now = new Set(data.items.map((i) => i.id)); untrack(() => { if (sel) sel = new Set([...sel].filter((i) => now.has(i))); }); });
 	// only when switching folders; n changes on every refresh, id does not
-	$effect(() => { void id; sel = null; creating = false; allPages = false; editing = 0; batch = false; });
+	$effect(() => { void id; sel = null; creating = false; allPages = false; editing = 0; batch = false; ordering = false; });
 	const toggle = (id: number) => { const s = new Set(sel); s.has(id) ? s.delete(id) : s.add(id); sel = s; };
 	$effect(() => { if (sel?.size && !folders.length) call<Folder[]>('/api/folders').then((f) => (folders = f)).catch(() => {}); });
 	const act = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { notice.show((e as Error).message); } await refreshAll(); };
@@ -74,7 +75,7 @@
 					{:else if livro}<a class="acao" href="/livro/{n.id}">{n.percent ? 'Continuar a ler' : 'Começar a ler'}</a>
 					{:else if data.pages!.length}<a class="acao" href="/ler/{n.id}?p={at || 1}">{at ? `Continuar na página ${at}` : 'Começar a ler'}</a>{/if}
 					{#if !n.isFolder}<a href="/raw/{n.id}" target="_blank" rel="noreferrer">{n.media === 'pdf' ? 'Abrir o PDF original' : 'Baixar'}</a>{/if}
-					{#if n.mine}<button class="simples" onclick={() => (editing = n.id)}>Editar dados</button>{#if n.isFolder}<button class="simples" onclick={() => uploads.ask()}>{series ? 'Adicionar volumes' : 'Adicionar páginas'}</button>{#if series}<button class="simples" onclick={() => (creating = !creating)}>Nova pasta</button>{/if}{/if}<button class="simples" onclick={trashThis}>{n.isFolder ? 'Apagar pasta' : 'Mover para a lixeira'}</button>{/if}
+					{#if n.mine}<button class="simples" onclick={() => (editing = n.id)}>Editar dados</button>{#if n.isFolder}<button class="simples" onclick={() => uploads.ask()}>{series ? 'Adicionar volumes' : 'Adicionar páginas'}</button>{#if series}<button class="simples" onclick={() => (creating = !creating)}>Nova pasta</button>{:else if data.pages!.length > 1}<button class="simples" onclick={() => (ordering = true)}>Ordenar páginas</button>{/if}{/if}<button class="simples" onclick={trashThis}>{n.isFolder ? 'Apagar pasta' : 'Mover para a lixeira'}</button>{/if}
 					{#if n.isFolder || !n.mine}<Visibility c={n} mine={n.mine} from={n.privateFrom} />{/if}
 				</div>
 			</div>
@@ -96,7 +97,7 @@
 		<div class="titulo"><h1>{n.title}</h1><p>{data.total === 1 ? '1 item' : `${data.total} itens`}</p><Visibility c={n} mine={n.mine} from={n.privateFrom} />
 			<div class="acoes">
 				{#if n.cover}<a class="simples" href="/ler/{n.id}">Ver em sequência</a>{/if}
-				{#if n.mine}<button class="simples" onclick={() => (creating = !creating)}>Nova pasta</button><button class="simples" onclick={() => (editing = n.id)}>Editar pasta</button><button class="simples" onclick={trashThis}>Apagar pasta</button>{#if items.length}{@render selecting()}{/if}{/if}
+				{#if n.mine}<button class="simples" onclick={() => (creating = !creating)}>Nova pasta</button><button class="simples" onclick={() => (editing = n.id)}>Editar pasta</button><button class="simples" onclick={trashThis}>Apagar pasta</button>{#if items.length > 1}<button class="simples" onclick={() => (ordering = true)}>Ordenar</button>{/if}{#if items.length}{@render selecting()}{/if}{/if}
 			</div>
 		</div>
 		<Facts m={m} media={n.media} base={data.base} />
@@ -121,5 +122,6 @@
 	{#if sel.size > 1}<button class="simples" onclick={() => (batch = true)}>Editar dados dos {sel.size}</button>{/if}
 	<button class="simples" onclick={() => trash([...sel!])}>Mover para a lixeira</button>
 </div>{/if}
+{#if ordering}<Order id={n.id} pages={obra} onclose={() => (ordering = false)} />{/if}
 {#if batch && sel}<Batch ids={[...sel]} onclose={() => (batch = false)} />{/if}
 {#if editing}{#key editing}<Edit id={editing} onclose={() => (editing = 0)} />{/key}{/if}

@@ -21,6 +21,7 @@
 		<p>Desativar impede o acesso e mantém os arquivos.</p></section>
 	<section class="secao"><h2>Arquivos</h2>
 		<p>{data.ready ? `${size(data.free)} livres no disco.` : 'O disco dos arquivos não está disponível. Confira se ele está montado e se o arquivo .storage-root existe.'} {data.queue ? `${data.queue} itens na fila de miniaturas e metadados.` : ''}</p>
+		{#if data.compact.days || data.compact.n}<p>{data.compact.n ? `${data.compact.n.toLocaleString('pt-BR')} ${data.compact.n === 1 ? 'foto compactada' : 'fotos compactadas'}, ${size(data.compact.saved)} a menos no disco.` : `Nenhuma foto compactada ainda. Isso acontece com os JPG que ninguém abre há ${data.compact.days} dias.`}</p>{/if}
 		<p>{data.scan.at ? `Última varredura: ${when(data.scan.at)}. ${data.scan.added} novos, ${data.scan.missing} sumidos.` : 'Nenhuma varredura terminou ainda.'} O disco é conferido a cada 30 minutos.</p>
 		<div class="linha"><button class="acao" disabled={busy === 'scan' || !data.ready} onclick={() => act('scan', () => call('/api/admin', 'POST', { action: 'scan' }))}>{busy === 'scan' ? 'Procurando…' : 'Procurar arquivos agora'}</button></div>
 		{#if data.scan.notes.length}<ul class="lista">{#each data.scan.notes as n}<li><span>{n}</span></li>{/each}</ul>{/if}</section>

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { extract } from './archive.ts';
+import { pack, queueUnseen } from './compact.ts';
 import { DATA, DAY, Fail, TMP } from './config.ts';
 import { all, db, get, run, tx } from './db.ts';
 import { guess, processNode, pruneCache, saveMeta } from './media.ts';
@@ -9,7 +10,7 @@ import { scan } from './scan.ts';
 import { stopReader, suggestTitle } from './translate.ts';
 import { convert } from './video.ts';
 
-type Job = { id: number; kind: 'process' | 'extract' | 'convert'; node_id: number; keep: number; attempts: number };
+type Job = { id: number; kind: 'process' | 'extract' | 'convert' | 'pack'; node_id: number; keep: number; attempts: number };
 const waits = [60_000, 5 * 60_000, 30 * 60_000];
 
 /** Opens the archive and replaces it with an artbook folder. The archive is removed only once the folder is ready. */
@@ -44,13 +45,14 @@ async function work(j: Job) {
 	if (!n || n.missing_at || n.trashed_at) return;
 	if (j.kind === 'extract') await extractNode(n, !!j.keep);
 	else if (j.kind === 'convert') await convert(n);
+	else if (j.kind === 'pack') await pack(n);
 	else { await processNode(n); suggestTitle(n.id); }
 }
 let stopping = false;
-/** One queue step. Returns false when there was nothing to do. Videos have their own queue, so a movie does not hold back other covers. */
-export async function step(videos = false) {
+/** One queue step. Returns false when there was nothing to do. Slow work (videos, then compacting) has its own queue, so a movie does not hold back other covers. */
+export async function step(slow = false) {
 	if (!libraryReady()) return false;
-	const j = get<Job>(`UPDATE job SET status = 'running', attempts = attempts + 1 WHERE id = (SELECT id FROM job WHERE status = 'pending' AND run_after <= ? AND (kind = 'convert') = ? ORDER BY kind = 'extract' DESC, id LIMIT 1) RETURNING *`, Date.now(), videos ? 1 : 0);
+	const j = get<Job>(`UPDATE job SET status = 'running', attempts = attempts + 1 WHERE id = (SELECT id FROM job WHERE status = 'pending' AND run_after <= ? AND (kind IN ('convert', 'pack')) = ? ORDER BY kind IN ('extract', 'convert') DESC, id LIMIT 1) RETURNING *`, Date.now(), slow ? 1 : 0);
 	if (!j) return false;
 	try { await work(j); run('DELETE FROM job WHERE id = ?', j.id); }
 	catch (e) {
@@ -59,7 +61,7 @@ export async function step(videos = false) {
 	}
 	return true;
 }
-async function loop(videos: boolean) { while (!stopping) { let busy = false; try { busy = await step(videos); } catch (e) { console.error('queue:', e); } if (!busy) await new Promise((r) => setTimeout(r, 1000)); } }
+async function loop(slow: boolean) { while (!stopping) { let busy = false; try { busy = await step(slow); } catch (e) { console.error('queue:', e); } if (!busy) await new Promise((r) => setTimeout(r, 1000)); } }
 
 export function backup() {
 	const dir = join(DATA, 'backup'), tmp = join(dir, 'storage.tmp');
@@ -68,7 +70,7 @@ export function backup() {
 	renameSync(tmp, join(dir, 'storage.db'));
 }
 export function nightly() {
-	for (const f of [backup, () => { if (libraryReady()) emptyOld(); }, pruneCache, () => { run('DELETE FROM session WHERE expires_at < ?', Date.now()); }, () => { run('DELETE FROM translation WHERE created_at < ?', Date.now() - 90 * DAY); }]) try { f(); } catch (e) { console.error('rotina da noite:', e); }
+	for (const f of [backup, () => { if (libraryReady()) emptyOld(); }, queueUnseen, pruneCache, () => { run('DELETE FROM session WHERE expires_at < ?', Date.now()); }, () => { run('DELETE FROM translation WHERE created_at < ?', Date.now() - 90 * DAY); }]) try { f(); } catch (e) { console.error('rotina da noite:', e); }
 }
 /** Resumes what was running when the site stopped. After 3 stops the job is marked as failed: the file itself may be what brings the site down. */
 export const resume = () => run(`UPDATE job SET status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'pending' END, error = CASE WHEN attempts >= 3 THEN 'O site parou 3 vezes ao abrir este arquivo.' END WHERE status = 'running'`);

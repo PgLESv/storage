@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIBRARY } from './config.ts';
 import { all, get, run, tx } from './db.ts';
-import { cleanName, enqueue, inherit, libraryReady, pathOf, register, reindex, sortKey, statKey, type Node } from './nodes.ts';
+import { cleanName, enqueue, inherit, keyFor, libraryReady, PACKED, pathOf, register, reindex, sortKey, statKey, type Node } from './nodes.ts';
 
 export const report = { at: 0, running: false, ready: true, added: 0, missing: 0, notes: [] as string[] };
 const pause = () => new Promise<void>((r) => setImmediate(r));
@@ -40,28 +40,31 @@ function folder(id: number): number[] {
 	let entries; try { entries = readdirSync(dir, { withFileTypes: true }); } catch (e) { if (existsSync(dir)) report.notes.push(`uma pasta da conta ${account} não pôde ser lida (${(e as NodeJS.ErrnoException).code})`); return []; }
 	return tx(() => {
 		const known = new Map(all<Node>('SELECT * FROM node WHERE parent_id = ?', id).map((n) => [n.name, n]));
-		const folders: number[] = [];
+		const folders: number[] = [], there = new Set(entries.map((e) => e.name));
 		for (const e of entries) {
 			const isDir = e.isDirectory();
 			if (e.name.startsWith('.') || (!isDir && !e.isFile())) continue;
 			if (home && !isDir) { report.notes.push(`${me.name}/${e.name}: solto, fora de pasta`); known.delete(e.name); continue; }
+			const packed = !isDir && e.name.endsWith(PACKED) && !known.has(e.name), name = packed ? e.name.slice(0, -PACKED.length) : e.name;
+			if (packed && there.has(name)) continue;   // the original is here too, and it wins
 			if (/[\u0000-\u001f\ufffd]/.test(e.name) || !cleanName(e.name)) { report.notes.push(me.private_to === null ? `${me.name}/${e.name}: nome ilegível` : `${account}: um arquivo em pasta privada tem nome ilegível`); continue; }
 			let key; try { key = statKey(join(dir, e.name)); } catch { continue; }
-			let n = known.get(e.name); known.delete(e.name);
+			let n = known.get(name); known.delete(name);
 			if (n && !!n.is_folder !== isDir) { run('DELETE FROM node WHERE id = ?', n.id); n = undefined; }
 			if (!n) {
 				const moved = get<Node>('SELECT * FROM node WHERE fskey = ? AND is_folder = ? AND trashed_at IS NULL AND parent_id <> 1', key.fskey, isDir ? 1 : 0);
-				if (moved && (isDir || moved.size === key.size) && !existsSync(pathOf(moved.id)) && !inside(id, moved.id)) {
-					run('UPDATE node SET parent_id = ?, name = ?, sort_key = ? WHERE id = ?', id, e.name, sortKey(e.name), moved.id);
-					inherit(moved.id); reindex(moved.id); n = { ...moved, name: e.name };
+				if (moved && (isDir || (moved.packed || moved.size) === key.size) && !existsSync(pathOf(moved.id)) && !inside(id, moved.id)) {
+					run('UPDATE node SET parent_id = ?, name = ?, sort_key = ? WHERE id = ?', id, name, moved.parent_id === id ? keyFor(moved, name) : sortKey(name), moved.id);
+					inherit(moved.id); reindex(moved.id); n = { ...moved, name }; if (moved.parent_id === id) known.delete(moved.name);   // renamed here: its old name is not a missing file
 				}
 			}
 			let nid: number;
-			if (!n) { nid = register(id, e.name, isDir, key); report.added++; }
+			if (!n) { nid = register(id, name, isDir, key); if (packed) run('UPDATE node SET packed = size WHERE id = ?', nid); report.added++; }
 			else {
 				nid = n.id;
-				const changed = !isDir && (n.size !== key.size || n.mtime_ms !== key.mtime_ms);
-				if (n.missing_at || changed || n.fskey !== key.fskey) run('UPDATE node SET missing_at = NULL, size = ?, mtime_ms = ?, fskey = ? WHERE id = ?', isDir ? null : key.size, key.mtime_ms, key.fskey, nid);
+				const swapped = !!n.packed !== packed;   // compacted or brought back since this copy of the database was made: same photo
+				const changed = !isDir && (n.mtime_ms !== key.mtime_ms || (!swapped && (n.packed || n.size) !== key.size));
+				if (n.missing_at || changed || swapped || n.fskey !== key.fskey) run('UPDATE node SET missing_at = NULL, size = ?, packed = ?, mtime_ms = ?, fskey = ? WHERE id = ?', isDir ? null : packed ? n.size : key.size, packed ? key.size : changed || swapped ? null : n.packed, key.mtime_ms, key.fskey, nid);
 				if (changed && n.media !== 'other' && n.media !== 'audio') enqueue('process', nid);
 			}
 			if (isDir) folders.push(nid);

@@ -128,6 +128,10 @@ ALTER TABLE metadata ADD COLUMN link TEXT;                -- original address
 ALTER TABLE metadata ADD COLUMN event TEXT;
 ALTER TABLE metadata ADD COLUMN status TEXT;              -- series status: andamento (ongoing) completa pausada cancelada
 ALTER TABLE metadata ADD COLUMN volumes INTEGER;          -- total number of volumes in the series
+`, `
+ALTER TABLE node ADD COLUMN packed INTEGER;               -- bytes on disk of a compacted photo; 0 = tried, not worth it; NULL = as it was sent
+ALTER TABLE node ADD COLUMN seen_at INTEGER;              -- last time someone opened the photo; NULL = created_at
+UPDATE node SET seen_at = unixepoch() * 1000 WHERE media = 'image';
 `];
 
 const statements = new Map<string, StatementSync>();

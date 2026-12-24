@@ -18,7 +18,7 @@ RUN python3 -m venv /opt/ocr && grep -v '^flet' /ndl/requirements.txt > /tmp/req
 FROM node:26.12-bookworm-slim
 # intel-media-va-driver-non-free: video conversion on Intel GPUs
 RUN sed -i 's/^Components: main$/Components: main contrib non-free/' /etc/apt/sources.list.d/debian.sources \
- && apt-get update && apt-get install -y --no-install-recommends ffmpeg intel-media-va-driver-non-free libarchive-tools python3 && rm -rf /var/lib/apt/lists/*
+ && apt-get update && apt-get install -y --no-install-recommends ffmpeg intel-media-va-driver-non-free libarchive-tools libjxl-tools python3 && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp \
     LIBRARY=/library DATA=/data PYTHON=/opt/ocr/bin/python NDLOCR=/opt/ndl/src BODY_SIZE_LIMIT=100M
 WORKDIR /app

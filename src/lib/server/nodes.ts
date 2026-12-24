@@ -9,11 +9,14 @@ export type Node = {
 	id: number; parent_id: number | null; owner_id: number | null; name: string; sort_key: string; is_folder: number; is_private: number;
 	private_to: number | null; private_by: number | null; media: string | null; size: number | null; mtime_ms: number | null; fskey: string | null;
 	width: number | null; height: number | null; color: string | null; cover_node_id: number | null;
-	missing_at: number | null; trashed_at: number | null; trashed_from: number | null; created_at: number;
+	missing_at: number | null; trashed_at: number | null; trashed_from: number | null; created_at: number; packed: number | null; seen_at: number | null;
 };
 
 /* Names */
 export const sortKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\d+/g, (d) => d.padStart(12, '0'));
+/** Order chosen by hand. No name starts with this character, so these items come before the ones sorted by name. */
+const HAND = '\u0001';
+export const keyFor = (n: Node, name: string) => (n.sort_key.startsWith(HAND) ? n.sort_key : sortKey(name));
 /** Name that is safe on Linux, Windows and Samba. Empty when nothing is left. */
 export function cleanName(raw: string) {
 	let s = raw.normalize('NFC').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '').replace(/[/\\:*?"<>|]/g, '_').trim().replace(/^\.+/, '').replace(/[. ]+$/, '').trim();
@@ -41,12 +44,14 @@ export function statKey(path: string) {
 	const s = statSync(path, { bigint: true });
 	return { fskey: `${s.ino}:${s.birthtimeMs}`, size: Number(s.size), mtime_ms: Number(s.mtimeMs) };
 }
+/** On disk, a compacted photo is "a.jpg.compact.jxl". Everywhere else it is still "a.jpg". */
+export const PACKED = '.compact.jxl';
 export function pathOf(id: number) {
-	const up = all<Pick<Node, 'id' | 'parent_id' | 'name' | 'owner_id'>>(`WITH RECURSIVE up(id, parent_id, name, owner_id, d) AS (
-		SELECT id, parent_id, name, owner_id, 0 FROM node WHERE id = ? UNION ALL SELECT n.id, n.parent_id, n.name, n.owner_id, d + 1 FROM node n JOIN up ON n.id = up.parent_id)
-		SELECT id, parent_id, name, owner_id FROM up ORDER BY d DESC`, id);
+	const up = all<Pick<Node, 'id' | 'parent_id' | 'name' | 'owner_id' | 'packed'>>(`WITH RECURSIVE up(id, parent_id, name, owner_id, packed, d) AS (
+		SELECT id, parent_id, name, owner_id, packed, 0 FROM node WHERE id = ? UNION ALL SELECT n.id, n.parent_id, n.name, n.owner_id, n.packed, d + 1 FROM node n JOIN up ON n.id = up.parent_id)
+		SELECT id, parent_id, name, owner_id, packed FROM up ORDER BY d DESC`, id);
 	if (!up.length) throw new Fail(404, 'Não encontrado.');
-	const names = up.map((n) => n.name);
+	const names = up.map((n) => (n.packed ? n.name + PACKED : n.name));
 	return up[0].id === 1 ? join(LIBRARY, ...names) : join(trashDir(up[0].owner_id!, up[0].id), ...names);
 }
 const trashDir = (owner: number, id: number) => join(TRASH, get<{ name: string }>('SELECT name FROM user WHERE id = ?', owner)!.name, String(id));
@@ -163,6 +168,16 @@ export function setType(id: number, type: string, u: User) {
 	if (!mutable(id, u).is_folder || !['', 'gallery', 'manga', 'novel'].includes(type)) throw new Fail(422, 'Tipo de pasta inválido.');
 	run('UPDATE node SET media = ? WHERE id = ?', type || null, id); markVolumes(id);
 }
+/** Puts the contents of a folder in this order. What is not listed comes after, by name. Empty = everything by name again. */
+export function setOrder(id: number, ids: number[], u: User) {
+	if (!mutable(id, u).is_folder) throw new Fail(422, 'Só pastas podem ser ordenadas.');
+	tx(() => {
+		const inside = new Map(all<{ id: number; name: string }>('SELECT id, name FROM node WHERE parent_id = ?', id).map((c) => [c.id, c.name]));
+		if (ids.some((i) => !inside.has(i))) throw new Fail(409, 'A pasta mudou enquanto você ordenava. Abra a ordenação de novo.');
+		for (const [c, name] of inside) run('UPDATE node SET sort_key = ? WHERE id = ?', sortKey(name), c);
+		[...new Set(ids)].forEach((c, i) => run('UPDATE node SET sort_key = ? WHERE id = ?', HAND + String(i).padStart(6, '0'), c));
+	});
+}
 export function rename(id: number, rawName: string, u: User) {
 	needLibrary();
 	return tx(() => {
@@ -173,7 +188,7 @@ export function rename(id: number, rawName: string, u: User) {
 		const old = pathOf(id);
 		const dest = join(pathOf(n.parent_id!), name);   // "a.jpg" to "A.jpg" may be the same file
 		if (!(existsSync(dest) && statKey(dest).fskey === statKey(old).fskey) && freeName(n.parent_id!, name, !!n.is_folder) !== name) throw new Fail(409, 'Já existe algo com esse nome aqui.');
-		run('UPDATE node SET name = ?, sort_key = ? WHERE id = ?', name, sortKey(name), id);
+		run('UPDATE node SET name = ?, sort_key = ? WHERE id = ?', name, keyFor(n, name), id);
 		// a title equal to the old name would hide the new name on screen
 		run('UPDATE metadata SET title = NULL WHERE node_id = ? AND title = ?', id, n.is_folder ? n.name : n.name.slice(0, n.name.length - extOf(n.name).length));
 		reindex(id); renameSync(old, pathOf(id));
@@ -200,7 +215,7 @@ export function trash(ids: number[], u: User) {
 		mkdirSync(dir, { recursive: true });
 		run('UPDATE node SET parent_id = NULL, trashed_from = ? WHERE id = ?', n.parent_id, id);
 		run(`${subtree} UPDATE node SET trashed_at = :now, private_to = :me, private_by = NULL WHERE id IN (SELECT id FROM s)`, { id, now: Date.now(), me: u.id });
-		renameSync(old, join(dir, n.name));
+		renameSync(old, pathOf(id));
 	});
 }
 const trashed = (id: number, u: User) => {
@@ -217,7 +232,7 @@ export function restore(id: number, u: User, destId?: number) {
 		target(to!, u, !!n.is_folder);
 		const old = pathOf(id), name = freeName(to!, n.name, !!n.is_folder);
 		run(`${subtree} UPDATE node SET trashed_at = NULL WHERE id IN (SELECT id FROM s)`, { id });
-		run('UPDATE node SET parent_id = ?, trashed_from = NULL, name = ?, sort_key = ? WHERE id = ?', to, name, sortKey(name), id);
+		run('UPDATE node SET parent_id = ?, trashed_from = NULL, name = ?, sort_key = ? WHERE id = ?', to, name, to === n.trashed_from ? keyFor(n, name) : sortKey(name), id);
 		inherit(id); if (name !== n.name) reindex(id);
 		renameSync(old, pathOf(id)); rmSync(trashDir(u.id, id), { recursive: true, force: true });
 		return to!;

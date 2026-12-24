@@ -159,3 +159,17 @@ test('the backup is a sound database', async () => {
 	backup(); backup(); const { DatabaseSync } = await import('node:sqlite'), d = new DatabaseSync(join(root, 'data/backup/storage.db'), { readOnly: true });
 	assert.equal(d.prepare('PRAGMA integrity_check').get()!.integrity_check, 'ok'); assert.ok(Number(d.prepare('SELECT count(*) AS n FROM node').get()!.n) > 5); d.close();
 });
+
+test('compacting: only unseen JPEGs, and opening brings back the very same file', { skip: spawnSync('cjxl', ['--version']).error && 'cjxl not found' }, async () => {
+	const C = await import('../src/lib/server/compact.ts'), noise = await sharp({ create: { width: 700, height: 500, channels: 3, background: '#888', noise: { type: 'gaussian', mean: 128, sigma: 40 } } }).jpeg({ quality: 90 }).toBuffer();
+	const old = await send('antiga.jpg', noise), recent = await send('recente.jpg', noise), png = await send('antiga.png', await sharp(noise).png().toBuffer()), fake = await send('falsa.jpg', await sharp(noise).png().toBuffer()); await work();
+	const long = Date.now() - 40 * 86_400_000; run('UPDATE node SET created_at = ?, seen_at = NULL WHERE id IN (?, ?, ?)', long, old, png, fake);
+	const before = N.seen(old, ana), path = N.pathOf(old); C.queueUnseen(); while (await step(true)); assert.deepEqual(errors(), []);
+	const small = N.seen(old, ana); assert.ok(small.packed! > 0 && small.packed! < noise.length * 0.95); assert.equal(small.size, noise.length); assert.ok(!existsSync(path) && existsSync(path + N.PACKED)); assert.equal(C.compacted().n, 1);
+	assert.equal(N.seen(recent, ana).packed, null); assert.equal(N.seen(png, ana).packed, null); assert.equal(N.seen(fake, ana).packed, 0); assert.ok(existsSync(N.pathOf(fake)));
+	const { scan } = await import('../src/lib/server/scan.ts'); await scan(); assert.equal(N.seen(old, ana).packed, small.packed); assert.equal(N.seen(old, ana).mtime_ms, before.mtime_ms);
+	const [p] = await Promise.all([C.original(old), C.original(old)]); assert.equal(p, path); assert.ok(readFileSync(p).equals(noise)); assert.ok(!existsSync(path + N.PACKED));
+	const back = N.seen(old, ana); assert.equal(back.packed, null); assert.equal(back.mtime_ms, before.mtime_ms); assert.ok(back.seen_at! > long);
+	C.queueUnseen(); assert.equal(get<{ n: number }>("SELECT count(*) AS n FROM job WHERE kind = 'pack'")!.n, 0);   // just seen: the count starts over
+	assert.deepEqual(readdirSync(join(LIBRARY, '.tmp')).filter((x) => /^[co]-/.test(x)), []);
+});

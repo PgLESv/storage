@@ -46,9 +46,16 @@ export function card(r: Row): Card {
 }
 export function cards(where: string, p: Record<string, string | number | null>, u: User, tail = '') { return all<Row>(cardSql(where, tail), { ...p, me: u.id }).map(card); }
 
-const order = 'ORDER BY n.is_folder DESC, n.sort_key';
+// what was ordered by hand comes first (see HAND in nodes.ts); then folders and files, by name
+const order = 'ORDER BY CASE WHEN n.sort_key < char(2) THEN 2 ELSE n.is_folder END DESC, n.sort_key';
 export const PAGE = 200;
-/** Contents of a folder. Files and subfolders in natural name order. */
+/** Everything in a folder, in the order it is shown, for the ordering window. In an artbook, only what makes up its pages. */
+export function toOrder(id: number, u: User) {
+	const pages = owned(id, u).media === 'gallery';
+	return all<{ id: number; name: string; folder: number; date: number; thumb: string | null }>(`SELECT n.id, n.name, n.is_folder AS folder, coalesce(n.mtime_ms, n.created_at) AS date, CASE WHEN n.width > 0 THEN '/thumb/' || n.id || '?v=' || n.mtime_ms END AS thumb
+		FROM node n WHERE n.parent_id = :id AND ${visible('n')} ${pages ? "AND (n.is_folder OR n.media = 'image') ORDER BY (n.sort_key LIKE 'cover.%') DESC, n.sort_key" : order} LIMIT 5000`, { id, me: u.id });
+}
+/** Contents of a folder. Files and subfolders in natural name order, unless the owner chose another. */
 export const children = (id: number, u: User, limit = PAGE, offset = 0) => cards('n.parent_id = :id', { id }, u, `${order} LIMIT ${Number(limit)} OFFSET ${Number(offset)}`);
 
 /** Shelves on the home page. */

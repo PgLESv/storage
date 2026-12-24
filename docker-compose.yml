@@ -17,6 +17,7 @@ services:
       OLLAMA_URL: http://ollama:11434
       TRANSLATE_MODEL: ${TRANSLATE_MODEL:-translategemma:4b}
       MIN_FREE_GB: ${MIN_FREE_GB:-5}
+      COMPACT_DAYS: ${COMPACT_DAYS:-0}
     volumes:
       # create_host_path false: if the disk is not mounted, the site refuses to start instead of writing to the wrong place
       - type: bind

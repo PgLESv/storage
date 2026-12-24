@@ -10,6 +10,10 @@ export const FFMPEG = env.FFMPEG ?? 'ffmpeg';
 export const FFPROBE = env.FFPROBE ?? 'ffprobe';
 /** Intel or AMD GPU for video conversion. Without it, the CPU does the work. */
 export const GPU = env.GPU ?? '/dev/dri/renderD128';
+export const CJXL = env.CJXL ?? 'cjxl';
+export const DJXL = env.DJXL ?? 'djxl';
+/** Days without being opened before a JPEG is compacted. 0 = never. */
+export const COMPACT_DAYS = Number(env.COMPACT_DAYS ?? 0) || 0;
 export const PYTHON = env.PYTHON ?? 'python3';
 export const NDLOCR = env.NDLOCR ?? '';
 export const OLLAMA_URL = env.OLLAMA_URL ?? '';

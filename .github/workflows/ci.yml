@@ -24,7 +24,7 @@ jobs:
       - name: Install the external programs the tests use
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg libarchive-tools
+          sudo apt-get install -y --no-install-recommends ffmpeg libarchive-tools libjxl-tools
           pip install pypdfium2 pillow reportlab
       - run: npm ci
       - run: npm run check

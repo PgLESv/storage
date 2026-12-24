@@ -3,6 +3,7 @@ import { extname, join } from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
 import sharp from 'sharp';
 import { extract, readEntry } from './archive.ts';
+import { original } from './compact.ts';
 import { Fail, FFMPEG, PAGES, PYTHON, THUMBS, VIDEOS } from './config.ts';
 import { all, get, run, tx } from './db.ts';
 import { exec } from './exec.ts';
@@ -96,7 +97,7 @@ const frame = (path: string, at: number) => exec(FFMPEG, ['-v', 'error', '-proto
 
 /** Reads the metadata and builds the thumbnail of an item. */
 export async function processNode(n: Node) {
-	const path = pathOf(n.id);
+	const path = n.media === 'image' ? await original(n.id) : pathOf(n.id);
 	if (n.is_folder) {
 		const info = join(path, 'ComicInfo.xml');
 		if (existsSync(info) && statSync(info).size < 1e6) { const { readFile } = await import('node:fs/promises'); run("UPDATE node SET media = 'gallery' WHERE id = ? AND media IS NULL", n.id); saveMeta(n.id, parseComicInfo(await readFile(info, 'utf8'))); }
@@ -149,10 +150,10 @@ function comicPages(n: Cached) {
 	}
 	return p;
 }
-export type Leaf = { id: number; w: number | null; h: number | null; v: number | null };
+export type Leaf = { id: number; name: string; size: number | null; w: number | null; h: number | null; v: number | null };
 /** Pages of an artbook folder in order, including those in subfolders (chapters). */
 export const leaves = (id: number, u: User) => all<Leaf>(`WITH RECURSIVE t(id, k) AS (SELECT :id, '' UNION ALL SELECT c.id, t.k || '/' || c.sort_key FROM node c JOIN t ON c.parent_id = t.id WHERE (c.is_folder OR c.media = 'image') AND ${visible('c')})
-	SELECT n.id, n.width AS w, n.height AS h, n.mtime_ms AS v FROM t JOIN node n ON n.id = t.id WHERE NOT n.is_folder ORDER BY (n.sort_key LIKE 'cover.%') DESC, t.k`, { id, me: u.id });
+	SELECT n.id, n.name, n.size, n.width AS w, n.height AS h, n.mtime_ms AS v FROM t JOIN node n ON n.id = t.id WHERE NOT n.is_folder ORDER BY (n.sort_key LIKE 'cover.%') DESC, t.k`, { id, me: u.id });
 
 /** Pages of a CBZ or PDF. */
 export async function pageCount(n: Cached) {
@@ -171,9 +172,12 @@ export async function pageFile(n: Node, i: number): Promise<string> {
 	return file;
 }
 const plainWeb = /\.(jpe?g|jfif|png|gif|webp|avif|bmp)$/i;
+const light = (name: string, size: number) => plainWeb.test(name) && size < 6e6;
+/** Address of the original for close zoom, when what the screen shows is a smaller copy. */
+export const fullSize = (n: Pick<Node, 'id' | 'name' | 'size' | 'mtime_ms'>) => (plainWeb.test(n.name) && !light(n.name, n.size ?? 0) ? `/raw/${n.id}?v=${n.mtime_ms}` : undefined);
 /** Version the browser can open: the original, or a smaller JPEG when it is heavy or in an unusual format. */
 export async function forScreen(path: string, key: string) {
-	if (plainWeb.test(path) && statSync(path).size < 6e6) return path;
+	if (light(path, statSync(path).size)) return path;
 	const file = join(PAGES, 'tela', `${key}.jpg`);
 	if (existsSync(file)) return file;
 	mkdirSync(join(PAGES, 'tela'), { recursive: true });

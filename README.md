@@ -16,6 +16,8 @@ A self-hosted library for photos, videos, files, books, manga and artbooks, with
 - **Metadata.** Author, artist, handle, original link, date, event, tags and covers, editable one by one or in batches. Each artist gets a page.
 - **Large uploads behind Cloudflare.** Files are sent in 32 MB chunks and resume after a dropped connection, so the 100 MB request limit does not apply to file size.
 - **Video.** Formats the browser cannot play get an MP4 copy, converted on an Intel or AMD GPU when there is one. The original is never changed.
+- **Zoom and page order.** Zoom with the wheel, a pinch or a double click, and drag to move around. Pages follow the file names, and you can put them in any other order.
+- **Lossless space saving (optional).** JPEG photos nobody opens for a while take about 20% less space, and come back byte for byte when someone opens them.
 - **Safety nets.** 30-day trash with undo, nightly database copy, and a guard against writing to an unmounted disk.
 
 ![Series page with volumes](docs/images/series.jpg)
@@ -98,8 +100,21 @@ If the server has no `/dev/dri`, delete the `devices` and `group_add` lines from
 - **Copying files directly.** Use SSH or Samba to copy into a folder of an account, such as `LIBRARY_PATH/alice/Artbooks/`. The app picks files up within 30 minutes, or at once through *Contas e servidor → Procurar arquivos agora*. Files outside a folder are ignored and listed there as a warning.
 - **Folder types.** Choose artbook, manga or light novel under *Editar pasta → Tipo*. In a series, each EPUB, PDF, CBZ or image subfolder is a volume.
 - **Volume numbers** come from the file name, such as `Vol 3`, `v03`, `第3巻` or `Title 03`. Roman numerals are not recognized; fix those under *Editar dados*.
+- **Page order.** Pages sort by file name, with `2` before `10` and a file named `cover` first. *Ordenar páginas* changes that; the files keep their names, and new ones go last. CBZ and PDF keep their own order.
 - **Proper names.** A list such as `霧島結衣 = Yui Kirishima` on a folder or book keeps names consistent in its translations.
 - **Private is not encrypted.** Anyone with access to the server, the disk or the backup can read the files.
+
+## Compacting old photos
+
+Off by default. With `COMPACT_DAYS=30` in `.env`, JPEG photos nobody has opened for 30 days are kept as lossless JPEG XL. Each one is rebuilt and compared with the original before the original is removed, and skipped if it would save less than 5%. Opening a photo brings the original file back, which took 1 to 2 seconds in our tests; the count then starts over.
+
+On the disk, `photo.jpg` becomes `photo.jpg.compact.jxl`. The site keeps showing `photo.jpg`. To recover the files without the app, install `libjxl-tools` and run this in the folder. It leaves the compacted files in place:
+
+```bash
+find . -name '*.compact.jxl' -exec sh -c 'djxl "$1" "${1%.compact.jxl}"' _ {} \;
+```
+
+PNG and other formats are never touched: they could not be restored to the exact same file.
 
 ## Backup
 

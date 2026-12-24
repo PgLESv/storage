@@ -1,6 +1,6 @@
 import './setup.ts';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
@@ -231,4 +231,31 @@ test('artist: gathers works by name or handle, without repeating volumes or show
 	for (const link of ['javascript:alert(1)', 'data:text/html,x', 'https://']) assert.throws(() => Q.editMeta(a, { link }, ana), status(422), link); assert.throws(() => Q.editMeta(a, { volumes: 1.5 }, ana), status(422)); assert.throws(() => Q.editMeta(a, { author: 'z' }, bia), status(403));
 	// in batch: adds tags and does not erase what was not sent
 	Q.editMeta(a, { tags: ['céu'] }, ana); Q.editMeta(a, { event: 'C104', tags: ['Chuva'] }, ana, true); const m = Q.detail(a, ana).meta; assert.deepEqual([m.tags, m.event, m.author], [['chuva', 'céu'], 'C104', 'Yuu, Outra']); Q.editMeta(a, { link: '' }, ana); assert.equal(Q.detail(a, ana).meta.link, '');
+});
+
+test('order by hand: applies everywhere, survives renaming, and can go back to names', async () => {
+	const f = N.createFolder(N.homeOf(ana).id, 'Ordem', false, ana), [a, b, c] = [await send('a.txt', '1', f), await send('b.txt', '2', f), await send('c.txt', '3', f)], sub = N.createFolder(f, 'Zeta', false, ana);
+	const now = () => names(Q.children(f, ana));
+	assert.deepEqual(now(), ['Zeta', 'a.txt', 'b.txt', 'c.txt']);
+	N.setOrder(f, [c, sub, a], ana); assert.deepEqual(now(), ['c.txt', 'Zeta', 'a.txt', 'b.txt']);
+	assert.deepEqual(names(Q.toOrder(f, ana)), now());
+	N.rename(c, 'z.txt', ana); await send('aa.txt', '4', f); assert.deepEqual(now(), ['z.txt', 'Zeta', 'a.txt', 'aa.txt', 'b.txt']);
+	N.trash([c], ana); N.restore(c, ana); assert.equal(now()[0], 'z.txt');
+	renameSync(N.pathOf(a), L('ana', 'Ordem', 'bb.txt')); await scan(); assert.deepEqual(now(), ['z.txt', 'Zeta', 'bb.txt', 'aa.txt', 'b.txt']);   // renamed outside the site
+	assert.throws(() => N.setOrder(f, [a], bia), status(403)); assert.throws(() => N.setOrder(f, [f], ana), status(409)); assert.equal(now()[0], 'z.txt');
+	N.setOrder(f, [], ana); assert.deepEqual(now(), ['Zeta', 'aa.txt', 'b.txt', 'bb.txt', 'z.txt']);
+	renameSync(N.pathOf(b), L('ana', 'Ordem', 'zz.txt')); await scan(); assert.deepEqual(now(), ['Zeta', 'aa.txt', 'bb.txt', 'z.txt', 'zz.txt']);
+});
+
+test('scan: a compacted photo is still the same photo, even with an older database', async () => {
+	const f = N.createFolder(N.homeOf(ana).id, 'Compactas', false, ana), id = await send('foto.jpg', 'original', f), p = N.pathOf(id), n = N.seen(id, ana);
+	run('DELETE FROM job'); writeFileSync(p + N.PACKED, 'menor'); utimesSync(p + N.PACKED, (n.mtime_ms! + 0.5) / 1000, (n.mtime_ms! + 0.5) / 1000);
+	await scan(); assert.equal(N.seen(id, ana).packed, null);   // both on disk: the original wins
+	unlinkSync(p); await scan();
+	const now = N.seen(id, ana); assert.equal(now.packed, 5); assert.equal(now.size, 8); assert.equal(now.name, 'foto.jpg'); assert.equal(N.pathOf(id), p + N.PACKED); assert.equal(Q.children(f, ana).length, 1);
+	assert.equal(get<{ n: number }>("SELECT count(*) AS n FROM job WHERE kind = 'process'")!.n, 0);
+	N.rename(id, 'outra.jpg', ana); N.trash([id], ana); N.restore(id, ana); assert.ok(existsSync(L('ana', 'Compactas', 'outra.jpg' + N.PACKED)));
+	const twin = await send('outra.jpg', 'x', f); assert.equal(N.seen(twin, ana).name, 'outra (2).jpg');
+	rmSync(N.pathOf(id)); writeFileSync(L('ana', 'Compactas', 'outra.jpg'), 'original'); await scan(); assert.equal(N.seen(id, ana).packed, null);
+	run('DELETE FROM job');
 });
